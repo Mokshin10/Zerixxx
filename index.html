@@ -1,147 +1,45 @@
 <!DOCTYPE html>
 <html lang="ru">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>zerixxx // дневник</title>
-  <!-- Шрифты и иконки -->
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css" />
-  <!-- EasyMDE (Markdown редактор) -->
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/easymde@2.18.0/dist/easymde.min.css" />
-  <script src="https://cdn.jsdelivr.net/npm/easymde@2.18.0/dist/easymde.min.js"></script>
-  <!-- Firebase SDK (compat) -->
-  <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
-  <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore-compat.js"></script>
-  <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-auth-compat.js"></script>
-  <!-- Marked (парсер Markdown в HTML) -->
-  <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
-
-  <!-- Подключаем свои CSS и JS -->
-  <link rel="stylesheet" href="style.css" />
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#131b2c">
+<title>Ост-Коннект · Chunli</title>
+<link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <header>
-    <div class="logo" id="logoHome">zerixxx<span>//</span>log</div>
-    <nav id="mainNav">
-      <a class="active" data-page="home">Главная</a>
-      <a data-page="articles">Статьи</a>
-      <a data-page="video">Видео</a>
-      <a data-page="other">Прочее</a>
-      <a data-page="contacts">Контакты</a>
-    </nav>
-  </header>
 
-  <main>
-    <!-- ===== ГЛАВНАЯ ===== -->
-    <section id="page-home" class="page active">
-      <h1 style="color:var(--neon-green); font-size:1.3rem;">⌨️ последние записи</h1>
-      <div id="homePosts" class="posts-grid"><p style="color:var(--text-dim);">Загрузка статей...</p></div>
-    </section>
+<header>
+  <h1>Ост-Коннект <span class="brand">Chunli</span></h1>
+  <button id="authBtn">Войти редактору</button>
+</header>
 
-    <!-- ===== СТАТЬИ (все) ===== -->
-    <section id="page-articles" class="page">
-      <h1 style="color:var(--neon-green); font-size:1.3rem;">📝 все статьи</h1>
-      <div id="allPosts" class="posts-grid"><p style="color:var(--text-dim);">Загрузка...</p></div>
-    </section>
+<nav id="tabs"></nav>
 
-    <!-- ===== ВИДЕО ===== -->
-    <section id="page-video" class="page">
-      <h1 style="color:var(--neon-purple); font-size:1.3rem;">🎥 мои видео</h1>
-      <div id="videoList" class="video-grid"><p style="color:var(--text-dim);">Загрузка видео...</p></div>
-    </section>
+<div id="toolbar">
+  <input id="filter" type="search" placeholder="Поиск по размеру...">
+</div>
 
-    <!-- ===== ПРОЧЕЕ ===== -->
-    <section id="page-other" class="page">
-      <h1 style="color:var(--neon-purple); font-size:1.3rem;">⚡ прочее</h1>
-      <div id="otherList" class="posts-grid"><p style="color:var(--text-dim);">Загрузка...</p></div>
-    </section>
+<main id="content"><p class="empty">Загрузка...</p></main>
 
-    <!-- ===== КОНТАКТЫ ===== -->
-    <section id="page-contacts" class="page">
-      <h1 style="color:var(--neon-green); font-size:1.3rem;">📡 контакты</h1>
-      <p style="margin-bottom:0.5rem;">Связь со мной через любой из каналов:</p>
-      <div class="contacts">
-        <a href="#" class="contact-btn"><i class="fab fa-discord"></i> Discord</a>
-        <a href="#" class="contact-btn"><i class="fab fa-steam"></i> Steam</a>
-        <a href="#" class="contact-btn"><i class="fab fa-telegram"></i> Telegram</a>
-        <a href="#" class="contact-btn"><i class="fab fa-github"></i> GitHub</a>
-        <a href="#" class="contact-btn"><i class="fab fa-youtube"></i> YouTube</a>
-      </div>
-      <p style="color:var(--text-dim); margin-top:1rem;">
-        <i class="fas fa-envelope"></i> zerixxx@example.com (замените)
-      </p>
-    </section>
+<div id="loginOverlay" class="overlay">
+  <div class="card">
+    <h2>Вход редактора</h2>
+    <input id="emailIn" type="email" placeholder="Почта" autocomplete="username">
+    <input id="passIn" type="password" placeholder="Пароль" autocomplete="current-password">
+    <button id="btnLogin" class="primary">Войти</button>
+    <button id="btnSignup" class="ghost">Создать аккаунт</button>
+    <button id="btnCancel" class="ghost">Закрыть</button>
+    <p id="authMsg"></p>
+  </div>
+</div>
 
-    <!-- ===== ДЕТАЛЬНАЯ СТАТЬЯ (для статей и прочего) ===== -->
-    <section id="post-detail" class="page">
-      <!-- заполняется динамически -->
-    </section>
+<div id="toast"></div>
 
-    <!-- ===== СТРАНИЦА ЛОГИНА ===== -->
-    <section id="page-login" class="page">
-      <div class="login-box">
-        <h2>🔐 Вход для админа</h2>
-        <form id="loginForm">
-          <input type="email" id="loginEmail" placeholder="Email" required autofocus />
-          <input type="password" id="loginPassword" placeholder="Пароль" required />
-          <button type="submit">Войти</button>
-          <div id="loginError" class="error"></div>
-        </form>
-        <p class="info">Используйте email и пароль, созданные в Firebase Authentication.</p>
-      </div>
-    </section>
-
-    <!-- ===== АДМИНКА ===== -->
-    <section id="page-admin" class="page">
-      <h1 style="color:var(--neon-purple); font-size:1.3rem;">🔧 Админ-панель</h1>
-      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem;">
-        <p style="color:var(--text-dim);">Управление контентом. Все изменения сохраняются в Firestore.</p>
-        <button id="logoutBtn" style="background:transparent; border:1px solid var(--border); color:var(--text); padding:0.4rem 1rem; border-radius:4px; cursor:pointer; font-family:var(--font-mono);">
-          <i class="fas fa-sign-out-alt"></i> Выйти
-        </button>
-      </div>
-
-      <!-- Вкладки разделов -->
-      <div class="admin-tabs" id="adminTabs">
-        <button class="active" data-section="articles">📝 Статьи</button>
-        <button data-section="videos">🎥 Видео</button>
-        <button data-section="other">⚡ Прочее</button>
-      </div>
-
-      <!-- Панель инструментов -->
-      <div class="admin-tools">
-        <button id="newItemBtn"><i class="fas fa-plus"></i> Новая запись</button>
-        <button id="refreshBtn"><i class="fas fa-sync"></i> Обновить</button>
-      </div>
-
-      <!-- Список записей -->
-      <div id="adminList" class="admin-list"><p style="color:var(--text-dim);">Загрузка...</p></div>
-
-      <!-- Форма добавления/редактирования -->
-      <div id="adminForm" class="admin-form hidden">
-        <h2 id="formTitle" style="color:var(--neon-green);">Новая запись</h2>
-        <div id="formFields">
-          <!-- Заполняется динамически в зависимости от раздела -->
-        </div>
-        <div style="margin-top:0.5rem;">
-          <button id="saveItemBtn"><i class="fas fa-save"></i> Сохранить</button>
-          <button id="cancelEditBtn" class="cancel-btn">Отмена</button>
-        </div>
-        <p id="formHint" style="color:var(--text-dim); font-size:0.8rem; margin-top:0.5rem;"></p>
-      </div>
-    </section>
-  </main>
-
-  <footer>
-    <span class="term">[zerixxx@arch ~]$</span> uptime 42d 7h &nbsp;·&nbsp; 
-    <span class="term">whoami</span> zerixxx <span class="cursor"></span>
-    <br />
-    <span style="font-size:0.7rem;">сделано вручную · 2026</span>
-  </footer>
-
-  <script src="app.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+<script src="firebase-config.js"></script>
+<script src="app.js"></script>
 </body>
 </html>
