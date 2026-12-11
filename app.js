@@ -55,14 +55,17 @@ const MODULES = {
     groups: [{ name: '', sizes: EXT }]
   },
   stemStraight: {
-    name: 'Ножка интрамедуллярная прямая',
-    groups: [
-      { name: 'Цементная, Ø11 мм', sizes: cross(['11'], [105, 115, 125, 135, 145, 155, 165], [30, 40, 50, 60]) },
-      { name: 'Цементная, Ø12 мм', sizes: cross(['12'], [115, 125, 135, 145, 155, 165], [30, 40, 50, 60]) },
-      { name: 'Цементная, Ø13 мм', sizes: cross(['13'], [125, 135, 145, 155, 165], [30, 40, 50, 60]) },
-      { name: 'Бесцементная, Ø11–15 мм', sizes: cross(['11', '12', '13', '14', '15'], [100], [30, 40, 50, 60]) }
-    ]
-  },
+  name: 'Ножка интрамедуллярная прямая',
+  groups: [
+    { name: 'Цементная, Ø9 мм', sizes: cross(['9'], [105, 115, 125, 135, 145, 155, 165], [30, 40, 50, 60]) },
+    { name: 'Цементная, Ø10 мм', sizes: cross(['10'], [105, 115, 125, 135, 145, 155, 165], [30, 40, 50, 60]) },
+    { name: 'Цементная, Ø11 мм', sizes: cross(['11'], [105, 115, 125, 135, 145, 155, 165], [30, 40, 50, 60]) },
+    { name: 'Цементная, Ø12 мм', sizes: cross(['12'], [115, 125, 135, 145, 155, 165], [30, 40, 50, 60]) },
+    { name: 'Цементная, Ø13 мм', sizes: cross(['13'], [125, 135, 145, 155, 165], [30, 40, 50, 60]) },
+    { name: 'Бесцементная, Ø11–15 мм', sizes: cross(['11', '12', '13', '14', '15'], [100], [30, 40, 50, 60]) }
+  ]
+},
+
   stemCurved: {
     name: 'Ножка интрамедуллярная изогнутая',
     groups: [
@@ -98,7 +101,8 @@ const auth = firebase.auth();
 
 /* ================= Состояние ================= */
 
-const data = {}; // data[loc][mod][size] = количество (отсутствующий размер = 0)
+const data = {};        // data[loc][mod][size] = количество
+const pending = {};     // локализации с несохранёнными правками
 let currentLoc = localStorage.getItem('loc') || 'femurProx';
 if (!LOCALIZATIONS[currentLoc]) currentLoc = 'femurProx';
 let canEdit = false;
@@ -125,6 +129,10 @@ function toast(t) {
   clearTimeout(toastEl._t);
   toastEl._t = setTimeout(function () { toastEl.style.opacity = 0; }, 2600);
 }
+function locData(loc) {
+  if (!data[loc]) data[loc] = {};
+  return data[loc];
+}
 function qty(loc, mod, size) {
   const m = data[loc] && data[loc][mod];
   return m && m[size] !== undefined ? Number(m[size]) || 0 : 0;
@@ -133,15 +141,13 @@ function allSizes(mod) {
   return mod.groups.reduce(function (a, g) { return a.concat(g.sizes); }, []);
 }
 
-/* ================= Загрузка данных ================= */
+/* ================= Загрузка и сохранение ================= */
 
 db.collection('inventory').onSnapshot(function (snap) {
   snap.forEach(function (d) {
-    const incoming = d.data().data || {};
-    data[d.id] = data[d.id] || {};
-    Object.keys(incoming).forEach(function (mk) {
-      data[d.id][mk] = Object.assign({}, data[d.id][mk], incoming[mk]);
-    });
+    if (!pending[d.id]) {
+      data[d.id] = d.data().data || {};
+    }
   });
   loaded = true;
   render();
@@ -153,46 +159,35 @@ db.collection('inventory').onSnapshot(function (snap) {
 
 const saveTimers = {};
 function save(loc) {
+  pending[loc] = true;
   clearTimeout(saveTimers[loc]);
   saveTimers[loc] = setTimeout(function () {
     db.collection('inventory').doc(loc).set({ data: data[loc] })
-      .catch(function (e) { toast('Не удалось сохранить: ' + e.code); });
+      .then(function () { delete pending[loc]; })
+      .catch(function (e) {
+        delete pending[loc];
+        toast('Не удалось сохранить: ' + e.code);
+      });
   }, 400);
 }
 
 function setQty(mod, size, v) {
-  data[currentLoc] = data[currentLoc] || {};
-  data[currentLoc][mod] = data[currentLoc][mod] || {};
-  data[currentLoc][mod][size] = Math.max(0, v);
+  const ld = locData(currentLoc);
+  ld[mod] = ld[mod] || {};
+  ld[mod][size] = Math.max(0, v);
   save(currentLoc);
+}
+
+function removeSize(mod, size) {
+  const ld = locData(currentLoc);
+  if (ld[mod]) {
+    delete ld[mod][size];
+    save(currentLoc);
+  }
 }
 
 /* ================= Авторизация ================= */
 
-auth.onAuthStateChanged(function (u) {
-  canEdit = !!(u && u.email && u.email.toLowerCase() === EDITOR_EMAIL);
-  if (canEdit) overlay.classList.remove('show');
-  renderAuth();
-  render();
-});
-
-authBtn.addEventListener('click', function () {
-  if (canEdit) {
-    auth.signOut();
-  } else {
-    overlay.classList.add('show');
-    authMsg.textContent = '';
-  }
-});
-document.getElementById('btnCancel').onclick = function () { overlay.classList.remove('show'); };
-document.getElementById('btnLogin').onclick = function () {
-  auth.signInWithEmailAndPassword(document.getElementById('emailIn').value.trim(), document.getElementById('passIn').value)
-    .catch(function (e) { authMsg.textContent = authErr(e.code); });
-};
-document.getElementById('btnSignup').onclick = function () {
-  auth.createUserWithEmailAndPassword(document.getElementById('emailIn').value.trim(), document.getElementById('passIn').value)
-    .catch(function (e) { authMsg.textContent = authErr(e.code); });
-};
 function authErr(code) {
   const m = {
     'auth/wrong-password': 'Неверный пароль.',
@@ -200,154 +195,254 @@ function authErr(code) {
     'auth/invalid-credential': 'Неверная почта или пароль.',
     'auth/email-already-in-use': 'Аккаунт уже создан — войдите.',
     'auth/weak-password': 'Пароль должен быть не короче 6 символов.',
-    'auth/invalid-email': 'Некорректная почта.'
+    'auth/invalid-email': 'Некорректная почта.',
+    'auth/operation-not-allowed': 'Вход по почте не включён в Firebase Console.',
+    'auth/network-request-failed': 'Нет связи с сервером.'
   };
   return m[code] || 'Ошибка входа: ' + code;
 }
+
 function renderAuth() {
   const u = auth.currentUser;
-  if (canEdit) {
-    authBtn.textContent = 'Выйти';
-  } else if (u) {
-    authBtn.textContent = 'Войти редактору';
-    toast('Этот аккаунт не имеет прав редактора — только просмотр.');
+  if (u) {
+    authBtn.textContent = 'Выйти (' + u.email + ')';
   } else {
     authBtn.textContent = 'Войти редактору';
   }
 }
 
+auth.onAuthStateChanged(function (u) {
+  canEdit = !!(u && u.email && u.email.toLowerCase() === EDITOR_EMAIL);
+  if (canEdit) overlay.classList.remove('show');
+  renderAuth();
+  render();
+  if (u) {
+    toast(canEdit
+      ? 'Вошли как редактор — можно менять количества'
+      : 'Вошли как ' + u.email + ' — только просмотр');
+  }
+});
+
+authBtn.addEventListener('click', function () {
+  const u = auth.currentUser;
+  if (u) {
+    if (canEdit || confirm('Выйти из аккаунта ' + u.email + '?')) {
+      auth.signOut();
+    }
+  } else {
+    overlay.classList.add('show');
+    authMsg.textContent = '';
+  }
+});
+document.getElementById('btnCancel').onclick = function () { overlay.classList.remove('show'); };
+document.getElementById('btnLogin').onclick = function () {
+  auth.signInWithEmailAndPassword(
+    document.getElementById('emailIn').value.trim(),
+    document.getElementById('passIn').value
+  ).catch(function (e) { authMsg.textContent = authErr(e.code); });
+};
+document.getElementById('btnSignup').onclick = function () {
+  auth.createUserWithEmailAndPassword(
+    document.getElementById('emailIn').value.trim(),
+    document.getElementById('passIn').value
+  ).catch(function (e) { authMsg.textContent = authErr(e.code); });
+};
+
 /* ================= Рендер ================= */
 
 function renderTabs() {
-  let html = '';
+  let h = '';
   Object.keys(LOCALIZATIONS).forEach(function (k) {
-    html += '<button data-loc="' + k + '" class="' + (k === currentLoc ? 'active' : '') + '">'
+    h += '<button data-loc="' + k + '"' + (k === currentLoc ? ' class="active"' : '') + '>'
       + esc(LOCALIZATIONS[k].name) + '</button>';
   });
-  tabs.innerHTML = html;
+  tabs.innerHTML = h;
 }
 
 tabs.addEventListener('click', function (e) {
-  const b = e.target.closest('button[data-loc]');
+  const b = e.target.closest('button');
   if (!b) return;
   currentLoc = b.dataset.loc;
   localStorage.setItem('loc', currentLoc);
   render();
 });
-filterEl.addEventListener('input', render);
 
-function moduleTotal(loc, modKey) {
-  return allSizes(MODULES[modKey]).reduce(function (a, s) { return a + qty(loc, modKey, s); }, 0);
+function rowHtml(mk, s, q, custom) {
+  const cls = q ? 'row' : 'row dim';
+  if (canEdit) {
+    const del = custom
+      ? '<button class="del" data-act="del" data-mod="' + esc(mk) + '" data-size="' + esc(s) + '" title="Удалить размер">✕</button>'
+      : '';
+    return '<div class="' + cls + '"><span class="size">' + esc(s) + '</span>'
+      + '<span class="ctl">'
+      + '<button data-act="dec" data-mod="' + esc(mk) + '" data-size="' + esc(s) + '">−</button>'
+      + '<input type="number" min="0" inputmode="numeric" value="' + q + '" data-mod="' + esc(mk) + '" data-size="' + esc(s) + '">'
+      + '<button data-act="inc" data-mod="' + esc(mk) + '" data-size="' + esc(s) + '">+</button>'
+      + del + '</span></div>';
+  }
+  return '<div class="row"><span class="size">' + esc(s) + '</span>'
+    + '<span class="badge' + (q ? '' : ' zero') + '">' + q + '</span></div>';
+}
+
+function moduleHtml(mk, mod, f) {
+  const stock = locData(currentLoc)[mk] || {};
+  const catalog = allSizes(mod);
+  const inCatalog = {};
+  catalog.forEach(function (s) { inCatalog[s] = true; });
+  const custom = Object.keys(stock).filter(function (s) { return !inCatalog[s]; });
+
+  let total = 0, shown = false, h = '';
+  h += '<section class="mod"><h3>' + esc(mod.name) + '</h3>';
+
+  if (canEdit) {
+    // Редактор: видны все размеры каталога + добавленные
+    mod.groups.forEach(function (g) {
+      let rows = '';
+      g.sizes.forEach(function (s) {
+        if (f && s.toLowerCase().indexOf(f) === -1) return;
+        const q = qty(currentLoc, mk, s);
+        total += q;
+        rows += rowHtml(mk, s, q, false);
+      });
+      if (rows) {
+        h += (g.name ? '<div class="group">' + esc(g.name) + '</div>' : '') + '<div class="rows">' + rows + '</div>';
+        shown = true;
+      }
+    });
+    let crows = '';
+    custom.forEach(function (s) {
+      if (f && s.toLowerCase().indexOf(f) === -1) return;
+      const q = qty(currentLoc, mk, s);
+      total += q;
+      crows += rowHtml(mk, s, q, true);
+    });
+    if (crows) {
+      h += '<div class="group">Добавленные вручную</div><div class="rows">' + crows + '</div>';
+      shown = true;
+    }
+    h += '<div class="sum">Всего: ' + total + '</div>';
+    h += '<div class="addrow">'
+      + '<input type="text" placeholder="Новый размер, например φ24-130mm" data-add="' + esc(mk) + '">'
+      + '<button data-act="add" data-mod="' + esc(mk) + '">Добавить</button>'
+      + '</div>';
+    return h + '</section>';
+  }
+
+  // Просмотр: только ненулевые размеры
+  mod.groups.forEach(function (g) {
+    let rows = '';
+    g.sizes.forEach(function (s) {
+      if (f && s.toLowerCase().indexOf(f) === -1) return;
+      const q = qty(currentLoc, mk, s);
+      if (q > 0) {
+        total += q;
+        rows += rowHtml(mk, s, q, false);
+      }
+    });
+    if (rows) {
+      h += (g.name ? '<div class="group">' + esc(g.name) + '</div>' : '') + '<div class="rows">' + rows + '</div>';
+      shown = true;
+    }
+  });
+  custom.forEach(function (s) {
+    if (f && s.toLowerCase().indexOf(f) === -1) return;
+    const q = qty(currentLoc, mk, s);
+    if (q > 0) {
+      total += q;
+      if (!shown) h += '<div class="rows">';
+      h += rowHtml(mk, s, q, false);
+      shown = true;
+    }
+  });
+  if (shown) {
+    if (total > 0) h += '<div class="sum">Всего: ' + total + '</div>';
+    h += '</section>';
+  } else {
+    h += '<div class="none">Нет в наличии</div></section>';
+  }
+  return h;
 }
 
 function render() {
   renderTabs();
-  renderAuth();
-  if (!loaded) { content.innerHTML = '<p class="empty">Загрузка...</p>'; return; }
-
-  const f = filterEl.value.trim().toLowerCase();
-  let html = '';
-
-  // Сначала считаем, что вообще есть в наличии
-  const hasStock = {};
-  let anyStock = false;
-  LOCALIZATIONS[currentLoc].modules.forEach(function (mk) {
-    hasStock[mk] = moduleTotal(currentLoc, mk) > 0;
-    if (hasStock[mk]) anyStock = true;
-  });
-
-  if (!canEdit && !anyStock) {
-    content.innerHTML = '<p class="empty big">Нет в наличии</p>';
+  if (!loaded) {
+    content.innerHTML = '<div class="empty">Загрузка...</div>';
     return;
   }
+  const f = filterEl.value.trim().toLowerCase();
 
+  let html = '<div class="modeinfo ' + (canEdit ? 'editor' : 'view') + '">'
+    + (canEdit && auth.currentUser
+      ? 'Режим редактора — ' + esc(auth.currentUser.email)
+      : 'Режим просмотра (редактор не вошёл)')
+    + '</div>';
+
+  let any = false;
   LOCALIZATIONS[currentLoc].modules.forEach(function (mk) {
-    const m = MODULES[mk];
-    const total = moduleTotal(currentLoc, mk);
-
-    if (!canEdit) {
-      if (!hasStock[mk]) {
-        html += '<section class="mod"><h3>' + esc(m.name) + '</h3><div class="none">Нет в наличии</div></section>';
-        return;
-      }
-      html += '<section class="mod"><h3>' + esc(m.name) + '</h3><div class="sum">Всего: ' + total + '</div><div class="rows">';
-      let shown = 0;
-      allSizes(m).forEach(function (s) {
-        const q = qty(currentLoc, mk, s);
-        if (q <= 0) return;
-        if (f && !s.toLowerCase().includes(f)) return;
-        shown++;
-        html += '<div class="row"><span class="size">' + esc(s) + '</span>'
-          + '<span class="badge">' + q + '</span></div>';
-      });
-      html += '</div>';
-      if (!shown) html += '<div class="none">Ничего не найдено по запросу</div>';
-      html += '</section>';
-      return;
-    }
-
-    // Режим редактора: видны все размеры каталога
-    html += '<section class="mod" data-mcard="' + esc(mk) + '"><h3>' + esc(m.name) + '</h3>'
-      + '<div class="sum" data-total="' + esc(mk) + '">Всего: ' + total + '</div>';
-    m.groups.forEach(function (g) {
-      const sizes = g.sizes.filter(function (s) {
-        return !f || s.toLowerCase().includes(f);
-      });
-      if (!sizes.length) return;
-      if (g.name) html += '<div class="group">' + esc(g.name) + '</div>';
-      html += '<div class="rows">';
-      sizes.forEach(function (s) {
-        const q = qty(currentLoc, mk, s);
-        html += '<div class="row' + (q ? '' : ' dim') + '"><span class="size">' + esc(s) + '</span>'
-          + '<span class="ctl">'
-          + '<button type="button" data-act="dec" data-mod="' + esc(mk) + '" data-size="' + esc(s) + '" aria-label="минус">−</button>'
-          + '<input type="number" inputmode="numeric" min="0" value="' + q + '" data-mod="' + esc(mk) + '" data-size="' + esc(s) + '">'
-          + '<button type="button" data-act="inc" data-mod="' + esc(mk) + '" data-size="' + esc(s) + '" aria-label="плюс">+</button>'
-          + '</span></div>';
-      });
-      html += '</div>';
+    html += moduleHtml(mk, MODULES[mk], f);
+    const stock = locData(currentLoc)[mk] || {};
+    Object.keys(stock).forEach(function (s) {
+      if ((Number(stock[s]) || 0) > 0) any = true;
     });
-    html += '</section>';
   });
+
+  if (!canEdit && !any) {
+    html += '<div class="empty big">Нет в наличии</div>';
+  }
 
   content.innerHTML = html;
 }
 
-/* Точечное обновление счётчиков без перерисовки (чтобы не сбивался ввод) */
-function refreshTotals() {
-  document.querySelectorAll('[data-total]').forEach(function (el) {
-    const mk = el.dataset.total;
-    el.textContent = 'Всего: ' + moduleTotal(currentLoc, mk);
-  });
-  document.querySelectorAll('#content .row').forEach(function (row) {
-    const inp = row.querySelector('input[data-mod]');
-    if (inp) row.classList.toggle('dim', qty(currentLoc, inp.dataset.mod, inp.dataset.size) <= 0);
-  });
-}
-
-/* ================= Редактирование ================= */
+/* ================= Действия редактора ================= */
 
 content.addEventListener('click', function (e) {
-  const b = e.target.closest('button[data-act]');
+  const b = e.target.closest('button');
   if (!b || !canEdit) return;
-  const mod = b.dataset.mod, size = b.dataset.size;
-  const cur = qty(currentLoc, mod, size);
-  const next = b.dataset.act === 'inc' ? cur + 1 : Math.max(0, cur - 1);
-  setQty(mod, size, next);
-  const inp = content.querySelector('input[data-mod="' + CSS.escape(mod) + '"][data-size="' + CSS.escape(size) + '"]');
-  if (inp) inp.value = next;
-  refreshTotals();
+  const act = b.dataset.act, mod = b.dataset.mod, size = b.dataset.size;
+
+  if (act === 'inc') {
+    setQty(mod, size, qty(currentLoc, mod, size) + 1);
+    render();
+  } else if (act === 'dec') {
+    setQty(mod, size, qty(currentLoc, mod, size) - 1);
+    render();
+  } else if (act === 'del') {
+    if (confirm('Удалить размер ' + size + '?')) {
+      removeSize(mod, size);
+      render();
+    }
+  } else if (act === 'add') {
+    const inp = b.parentNode.querySelector('input');
+    const newSize = inp.value.trim();
+    if (!newSize) return;
+    if (qty(currentLoc, mod, newSize) !== 0 || allSizes(MODULES[mod]).indexOf(newSize) !== -1) {
+      toast('Такой размер уже есть');
+      return;
+    }
+    setQty(mod, newSize, 0);
+    inp.value = '';
+    render();
+  }
 });
 
 content.addEventListener('change', function (e) {
-  if (!e.target.matches('input[type="number"]') || !canEdit) return;
+  if (!e.target.matches('input[type=number]') || !canEdit) return;
   let v = parseInt(e.target.value, 10);
   if (isNaN(v) || v < 0) v = 0;
   setQty(e.target.dataset.mod, e.target.dataset.size, v);
-  e.target.value = v;
-  refreshTotals();
+  render();
 });
 
-/* Первый запуск */
+content.addEventListener('keydown', function (e) {
+  if (e.key === 'Enter' && e.target.matches('.addrow input')) {
+    e.preventDefault();
+    e.target.parentNode.querySelector('button').click();
+  }
+});
+
+filterEl.addEventListener('input', render);
+
+/* ================= Старт ================= */
+
 renderTabs();
 render();
