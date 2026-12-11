@@ -1,6 +1,7 @@
 'use strict';
 
 const EDITOR_EMAIL = 'mokshin10@gmail.com';
+const COMMON_DOC = 'common'; // единый склад в Firestore: inventory/common
 
 /* ================= Каталог размеров (из каталогNEW.xlsx) ================= */
 
@@ -55,20 +56,19 @@ const MODULES = {
     groups: [{ name: '', sizes: EXT }]
   },
   stemStraight: {
-  name: 'Ножка интрамедуллярная прямая',
-  groups: [
-    { name: 'Цементная, Ø9 мм', sizes: cross(['9'], [105, 115, 125, 135, 145, 155, 165], [30, 40, 50, 60]) },
-    { name: 'Цементная, Ø10 мм', sizes: cross(['10'], [105, 115, 125, 135, 145, 155, 165], [30, 40, 50, 60]) },
-    { name: 'Цементная, Ø11 мм', sizes: cross(['11'], [105, 115, 125, 135, 145, 155, 165], [30, 40, 50, 60]) },
-    { name: 'Цементная, Ø12 мм', sizes: cross(['12'], [115, 125, 135, 145, 155, 165], [30, 40, 50, 60]) },
-    { name: 'Цементная, Ø13 мм', sizes: cross(['13'], [125, 135, 145, 155, 165], [30, 40, 50, 60]) },
-    { name: 'Цементная, Ø14 мм', sizes: cross(['14'], [125, 135, 145, 155, 165], [30, 40, 50, 60]) },
-    { name: 'Цементная, Ø15 мм', sizes: cross(['15'], [125, 135, 145, 155, 165], [30, 40, 50, 60]) },
-    { name: 'Цементная, Ø16 мм', sizes: cross(['16'], [125, 135, 145, 155, 165], [30, 40, 50, 60]) },
-    { name: 'Бесцементная, Ø11–15 мм', sizes: cross(['11', '12', '13', '14', '15'], [100], [30, 40, 50, 60]) }
-  ]
-},
-
+    name: 'Ножка интрамедуллярная прямая',
+    groups: [
+      { name: 'Цементная, Ø9 мм', sizes: cross(['9'], [105, 115, 125, 135, 145, 155, 165], [30, 40, 50, 60]) },
+      { name: 'Цементная, Ø10 мм', sizes: cross(['10'], [105, 115, 125, 135, 145, 155, 165], [30, 40, 50, 60]) },
+      { name: 'Цементная, Ø11 мм', sizes: cross(['11'], [105, 115, 125, 135, 145, 155, 165], [30, 40, 50, 60]) },
+      { name: 'Цементная, Ø12 мм', sizes: cross(['12'], [115, 125, 135, 145, 155, 165], [30, 40, 50, 60]) },
+      { name: 'Цементная, Ø13 мм', sizes: cross(['13'], [125, 135, 145, 155, 165], [30, 40, 50, 60]) },
+      { name: 'Цементная, Ø14 мм', sizes: cross(['14'], [125, 135, 145, 155, 165], [30, 40, 50, 60]) },
+      { name: 'Цементная, Ø15 мм', sizes: cross(['15'], [125, 135, 145, 155, 165], [30, 40, 50, 60]) },
+      { name: 'Цементная, Ø16 мм', sizes: cross(['16'], [125, 135, 145, 155, 165], [30, 40, 50, 60]) },
+      { name: 'Бесцементная, Ø11–15 мм', sizes: cross(['11', '12', '13', '14', '15'], [100], [30, 40, 50, 60]) }
+    ]
+  },
   stemCurved: {
     name: 'Ножка интрамедуллярная изогнутая',
     groups: [
@@ -82,6 +82,30 @@ const MODULES = {
     ]
   }
 };
+
+/* ---- Сортировка: d/длина/высота по возрастанию (ножки и всё похожего вида) ---- */
+
+function stemKey(s) {
+  const m = /^(\d+(?:\.\d+)?)\/(\d+(?:\.\d+)?)\/(\d+(?:\.\d+)?)$/.exec(String(s));
+  return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+}
+function sortSizes(arr) {
+  return arr
+    .map(function (s, i) { return { s: s, k: stemKey(s), i: i }; })
+    .sort(function (x, y) {
+      if (x.k && y.k) {
+        for (let i = 0; i < 3; i++) if (x.k[i] !== y.k[i]) return x.k[i] - y.k[i];
+        return x.i - y.i;
+      }
+      if (x.k) return -1;   // размеры вида d/L/h — вперёд
+      if (y.k) return 1;
+      return x.i - y.i;     // остальные — в исходном порядке
+    })
+    .map(function (o) { return o.s; });
+}
+Object.keys(MODULES).forEach(function (mk) {
+  MODULES[mk].groups.forEach(function (g) { g.sizes = sortSizes(g.sizes); });
+});
 
 const LOCALIZATIONS = {
   femurProx: {
@@ -106,12 +130,12 @@ const auth = firebase.auth();
 
 /* ================= Состояние ================= */
 
-const data = {};        // data[loc][mod][size] = количество
-const pending = {};     // локализации с несохранёнными правками
+let data = {};        // data[mod][size] = количество — ЕДИНЫЙ склад для всех вкладок
 let currentLoc = localStorage.getItem('loc') || 'femurProx';
 if (!LOCALIZATIONS[currentLoc]) currentLoc = 'femurProx';
 let canEdit = false;
 let loaded = false;
+let migrated = false; // склад собран из старых документов локализаций
 
 const content = document.getElementById('content');
 const tabs = document.getElementById('tabs');
@@ -134,26 +158,43 @@ function toast(t) {
   clearTimeout(toastEl._t);
   toastEl._t = setTimeout(function () { toastEl.style.opacity = 0; }, 2600);
 }
-function locData(loc) {
-  if (!data[loc]) data[loc] = {};
-  return data[loc];
-}
-function qty(loc, mod, size) {
-  const m = data[loc] && data[loc][mod];
+function qty(mod, size) {
+  const m = data[mod];
   return m && m[size] !== undefined ? Number(m[size]) || 0 : 0;
 }
 function allSizes(mod) {
   return mod.groups.reduce(function (a, g) { return a.concat(g.sizes); }, []);
 }
 
-/* ================= Загрузка и сохранение ================= */
+/* ================= Загрузка и сохранение (общий склад) ================= */
 
 db.collection('inventory').onSnapshot(function (snap) {
-  snap.forEach(function (d) {
-    if (!pending[d.id]) {
-      data[d.id] = d.data().data || {};
-    }
-  });
+  const docs = {};
+  snap.forEach(function (d) { docs[d.id] = d.data().data || {}; });
+
+  if (docs[COMMON_DOC]) {
+    // Основной сценарий: склад лежит в одном документе 'common'
+    data = docs[COMMON_DOC];
+    migrated = false;
+  } else if (Object.keys(docs).length) {
+    // Миграция со старой версии (склады по локализациям):
+    // по каждой позиции берём максимальное из значений
+    data = {};
+    Object.keys(docs).forEach(function (id) {
+      Object.keys(docs[id]).forEach(function (mk) {
+        Object.keys(docs[id][mk]).forEach(function (s) {
+          const v = Number(docs[id][mk][s]) || 0;
+          if (v > (data[mk] && data[mk][s] || 0)) {
+            data[mk] = data[mk] || {};
+            data[mk][s] = v;
+          }
+        });
+      });
+    });
+    migrated = true;
+    if (canEdit) saveCommon();
+  }
+
   loaded = true;
   render();
 }, function (err) {
@@ -162,32 +203,25 @@ db.collection('inventory').onSnapshot(function (snap) {
   render();
 });
 
-const saveTimers = {};
-function save(loc) {
-  pending[loc] = true;
-  clearTimeout(saveTimers[loc]);
-  saveTimers[loc] = setTimeout(function () {
-    db.collection('inventory').doc(loc).set({ data: data[loc] })
-      .then(function () { delete pending[loc]; })
-      .catch(function (e) {
-        delete pending[loc];
-        toast('Не удалось сохранить: ' + e.code);
-      });
+let saveTimer = null;
+function saveCommon() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(function () {
+    db.collection('inventory').doc(COMMON_DOC).set({ data: data })
+      .catch(function (e) { toast('Не удалось сохранить: ' + e.code); });
   }, 400);
 }
 
 function setQty(mod, size, v) {
-  const ld = locData(currentLoc);
-  ld[mod] = ld[mod] || {};
-  ld[mod][size] = Math.max(0, v);
-  save(currentLoc);
+  data[mod] = data[mod] || {};
+  data[mod][size] = Math.max(0, v);
+  saveCommon();
 }
 
 function removeSize(mod, size) {
-  const ld = locData(currentLoc);
-  if (ld[mod]) {
-    delete ld[mod][size];
-    save(currentLoc);
+  if (data[mod]) {
+    delete data[mod][size];
+    saveCommon();
   }
 }
 
@@ -209,11 +243,7 @@ function authErr(code) {
 
 function renderAuth() {
   const u = auth.currentUser;
-  if (u) {
-    authBtn.textContent = 'Выйти (' + u.email + ')';
-  } else {
-    authBtn.textContent = 'Войти редактору';
-  }
+  authBtn.textContent = u ? 'Выйти (' + u.email + ')' : 'Войти редактору';
 }
 
 auth.onAuthStateChanged(function (u) {
@@ -221,6 +251,7 @@ auth.onAuthStateChanged(function (u) {
   if (canEdit) overlay.classList.remove('show');
   renderAuth();
   render();
+  if (canEdit && loaded && migrated) saveCommon(); // зафиксировать миграцию
   if (u) {
     toast(canEdit
       ? 'Вошли как редактор — можно менять количества'
@@ -290,11 +321,11 @@ function rowHtml(mk, s, q, custom) {
 }
 
 function moduleHtml(mk, mod, f) {
-  const stock = locData(currentLoc)[mk] || {};
+  const stock = data[mk] || {};
   const catalog = allSizes(mod);
   const inCatalog = {};
   catalog.forEach(function (s) { inCatalog[s] = true; });
-  const custom = Object.keys(stock).filter(function (s) { return !inCatalog[s]; });
+  const custom = sortSizes(Object.keys(stock).filter(function (s) { return !inCatalog[s]; }));
 
   let total = 0, shown = false, h = '';
   h += '<section class="mod"><h3>' + esc(mod.name) + '</h3>';
@@ -305,7 +336,7 @@ function moduleHtml(mk, mod, f) {
       let rows = '';
       g.sizes.forEach(function (s) {
         if (f && s.toLowerCase().indexOf(f) === -1) return;
-        const q = qty(currentLoc, mk, s);
+        const q = qty(mk, s);
         total += q;
         rows += rowHtml(mk, s, q, false);
       });
@@ -317,7 +348,7 @@ function moduleHtml(mk, mod, f) {
     let crows = '';
     custom.forEach(function (s) {
       if (f && s.toLowerCase().indexOf(f) === -1) return;
-      const q = qty(currentLoc, mk, s);
+      const q = qty(mk, s);
       total += q;
       crows += rowHtml(mk, s, q, true);
     });
@@ -338,7 +369,7 @@ function moduleHtml(mk, mod, f) {
     let rows = '';
     g.sizes.forEach(function (s) {
       if (f && s.toLowerCase().indexOf(f) === -1) return;
-      const q = qty(currentLoc, mk, s);
+      const q = qty(mk, s);
       if (q > 0) {
         total += q;
         rows += rowHtml(mk, s, q, false);
@@ -349,19 +380,22 @@ function moduleHtml(mk, mod, f) {
       shown = true;
     }
   });
+  let crows = '';
   custom.forEach(function (s) {
     if (f && s.toLowerCase().indexOf(f) === -1) return;
-    const q = qty(currentLoc, mk, s);
+    const q = qty(mk, s);
     if (q > 0) {
       total += q;
-      if (!shown) h += '<div class="rows">';
-      h += rowHtml(mk, s, q, false);
-      shown = true;
+      crows += rowHtml(mk, s, q, false);
     }
   });
+  if (crows) {
+    h += '<div class="rows">' + crows + '</div>';
+    shown = true;
+  }
+
   if (shown) {
-    if (total > 0) h += '<div class="sum">Всего: ' + total + '</div>';
-    h += '</section>';
+    h += '<div class="sum">Всего: ' + total + '</div></section>';
   } else {
     h += '<div class="none">Нет в наличии</div></section>';
   }
@@ -385,7 +419,7 @@ function render() {
   let any = false;
   LOCALIZATIONS[currentLoc].modules.forEach(function (mk) {
     html += moduleHtml(mk, MODULES[mk], f);
-    const stock = locData(currentLoc)[mk] || {};
+    const stock = data[mk] || {};
     Object.keys(stock).forEach(function (s) {
       if ((Number(stock[s]) || 0) > 0) any = true;
     });
@@ -406,10 +440,10 @@ content.addEventListener('click', function (e) {
   const act = b.dataset.act, mod = b.dataset.mod, size = b.dataset.size;
 
   if (act === 'inc') {
-    setQty(mod, size, qty(currentLoc, mod, size) + 1);
+    setQty(mod, size, qty(mod, size) + 1);
     render();
   } else if (act === 'dec') {
-    setQty(mod, size, qty(currentLoc, mod, size) - 1);
+    setQty(mod, size, qty(mod, size) - 1);
     render();
   } else if (act === 'del') {
     if (confirm('Удалить размер ' + size + '?')) {
@@ -420,7 +454,7 @@ content.addEventListener('click', function (e) {
     const inp = b.parentNode.querySelector('input');
     const newSize = inp.value.trim();
     if (!newSize) return;
-    if (qty(currentLoc, mod, newSize) !== 0 || allSizes(MODULES[mod]).indexOf(newSize) !== -1) {
+    if ((data[mod] && data[mod][newSize] !== undefined) || allSizes(MODULES[mod]).indexOf(newSize) !== -1) {
       toast('Такой размер уже есть');
       return;
     }
